@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="bn"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>অচেনা আড্ডা</title>
+<link href="https://fonts.googleapis.com/css2?family=Hind+Siliguri:wght@400;600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light;--bg:#e8f1ee;--card:#fff;--ink:#10302b;--me:#0b6e5f;--on:#fff;--hot:#e0a100}
+@media(prefers-color-scheme:dark){:root{color-scheme:dark;--bg:#0d1f1c;--card:#17302b;--ink:#e6f2ee;--me:#1c8a76}}
+*{box-sizing:border-box}
+body{margin:0;height:100dvh;display:flex;flex-direction:column;max-width:640px;margin-inline:auto;background:var(--bg);color:var(--ink);font:16px 'Hind Siliguri',sans-serif}
+header,footer{display:flex;gap:6px;padding:10px;align-items:center}
+header b{font-size:20px;flex:1}
+#log{flex:1;overflow-y:auto;padding:10px;display:flex;flex-direction:column;gap:6px}
+.m{max-width:80%;padding:8px 12px;border-radius:16px;background:var(--card);align-self:flex-start;overflow-wrap:anywhere;white-space:pre-wrap}
+.me{align-self:flex-end;background:var(--me);color:var(--on)}
+.sys{align-self:center;font-size:14px;opacity:.75;text-align:center}
+.m img,.m video{max-width:100%;max-height:300px;display:block;border-radius:8px}
+.m audio{max-width:100%}
+.blur{filter:blur(24px);cursor:pointer}
+.wrap{overflow:hidden;border-radius:8px}
+button,input[type=text]{font:inherit;border:0;border-radius:20px;padding:9px 12px;background:var(--card);color:var(--ink)}
+button{cursor:pointer}button:disabled{opacity:.4}
+.go{background:var(--me);color:var(--on)}.rec{background:var(--hot);color:#000}
+#text{flex:1;min-width:0}
+#gate{position:fixed;inset:0;background:var(--bg);display:grid;place-content:center;gap:14px;padding:24px;text-align:center}
+[hidden]{display:none!important}
+</style></head><body>
+<header><b>অচেনা আড্ডা</b><small id="online"></small>
+<button id="report" disabled>রিপোর্ট</button><button id="next" class="go">পরের জন</button></header>
+<div id="log" aria-live="polite"></div>
+<footer>
+<button id="attach" aria-label="ছবি বা ভিডিও" disabled>📎</button>
+<button id="mic" aria-label="ভয়েস রেকর্ড" disabled>🎤</button>
+<input id="text" type="text" placeholder="মেসেজ লিখুন" maxlength="2000" disabled>
+<button id="send" class="go" disabled>পাঠান</button>
+<input id="file" type="file" accept="image/*,video/*" hidden>
+</footer>
+<div id="gate"><h1>অচেনা কারও সাথে গল্প করুন</h1>
+<p>শুধু ১৮+ এর জন্য। অশ্লীল ছবি-ভিডিও, হয়রানি নিষিদ্ধ।<br>ফোন নম্বর বা ঠিকানা শেয়ার করবেন না।</p>
+<button id="start" class="go">আমার বয়স ১৮+, নিয়ম মানছি</button></div>
+<script src="/socket.io/socket.io.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+let socket, recorder, urls = [];
+
+function add(node, cls) {
+  const d = document.createElement('div');
+  d.className = cls; d.append(node); $('log').append(d);
+  $('log').scrollTop = $('log').scrollHeight;
+}
+const sys = t => add(t, 'sys');
+function enable(on) {
+  for (const id of ['attach','mic','text','send','report']) $(id).disabled = !on;
+  if (!on && recorder) { recorder.cancel = true; recorder.stop(); }
+}
+function media(type, data, mine) {
+  const url = URL.createObjectURL(new Blob([data], { type })); urls.push(url);
+  const kind = type.startsWith('image') ? 'img' : type.startsWith('video') ? 'video' : 'audio';
+  const el = document.createElement(kind);
+  el.src = url; if (kind !== 'img') el.controls = true;
+  const w = document.createElement('div'); w.className = 'wrap'; w.append(el);
+  if (!mine && kind !== 'audio') {
+    el.className = 'blur'; el.controls = false; el.title = 'দেখতে ট্যাপ করুন';
+    el.onclick = () => { el.className = ''; if (kind === 'video') el.controls = true; el.onclick = null; };
+  }
+  add(w, mine ? 'm me' : 'm');
+}
+function sendMedia(blob) {
+  if (blob.size > 7e6) return sys('ফাইলটি ৭ MB-এর চেয়ে বড়। ছোট ফাইল দিন।');
+  blob.arrayBuffer().then(data => { socket.emit('media', { type: blob.type, data }); media(blob.type, data, true); });
+}
+function next() {
+  urls.forEach(URL.revokeObjectURL); urls = [];
+  $('log').textContent = ''; enable(false); socket.emit('find');
+}
+$('start').onclick = () => {
+  $('gate').hidden = true;
+  socket = io();
+  socket.on('connect', next);
+  socket.on('online', n => $('online').textContent = n + ' জন অনলাইন');
+  socket.on('waiting', () => sys('কাউকে খোঁজা হচ্ছে…'));
+  socket.on('matched', () => { $('log').textContent = ''; enable(true); sys('একজনের সাথে যুক্ত হয়েছেন। সালাম দিন!'); });
+  socket.on('left', () => { enable(false); sys('উনি চলে গেছেন। "পরের জন" চাপুন।'); });
+  socket.on('text', t => add(t, 'm'));
+  socket.on('media', m => media(m.type, m.data, false));
+  socket.on('banned', () => { enable(false); $('next').disabled = true; sys('রিপোর্টের কারণে আপনাকে ২৪ ঘণ্টা ব্লক করা হয়েছে।'); });
+  socket.on('disconnect', () => { enable(false); sys('সংযোগ বিচ্ছিন্ন।'); });
+};
+$('next').onclick = next;
+$('report').onclick = () => { socket.emit('report'); next(); };
+$('send').onclick = () => {
+  const t = $('text').value.trim();
+  if (t) { socket.emit('text', t); add(t, 'm me'); $('text').value = ''; }
+};
+$('text').onkeydown = e => { if (e.key === 'Enter' && !e.isComposing) $('send').click(); };
+$('attach').onclick = () => $('file').click();
+$('file').onchange = () => { const f = $('file').files[0]; if (f) sendMedia(f); $('file').value = ''; };
+$('mic').onclick = async () => {
+  if (recorder) return recorder.stop();
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    const r = recorder = new MediaRecorder(stream), parts = [];
+    r.ondataavailable = e => parts.push(e.data);
+    r.onstop = () => {
+      stream.getTracks().forEach(t => t.stop()); clearTimeout(timer);
+      recorder = null; $('mic').className = ''; $('mic').textContent = '🎤';
+      if (!r.cancel) sendMedia(new Blob(parts, { type: r.mimeType }));
+    };
+    const timer = setTimeout(() => r.state === 'recording' && r.stop(), 60000);
+    r.start(); $('mic').className = 'rec'; $('mic').textContent = '⏹';
+  } catch { sys('মাইক চালু করা যায়নি। ব্রাউজারে মাইকের অনুমতি দিন।'); }
+};
+</script></body></html>
